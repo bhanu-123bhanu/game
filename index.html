@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Simple 2D Shooter</title>
+  <style>
+    body {
+      margin: 0;
+      background: #0f1220;
+      color: #eaeaf0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      height: 100vh;
+    }
+    #wrap {
+      text-align: center;
+    }
+    canvas {
+      background: radial-gradient(circle at center, #1b1f3b, #0b0e1a);
+      border-radius: 12px;
+      box-shadow: 0 20px 40px rgba(0,0,0,0.4);
+    }
+    .hint { opacity: 0.8; margin-top: 8px; }
+  </style>
+  <style>
+    #webview {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100vw;
+      height: 100vh;
+      border: none;
+      display: none;
+      z-index: 10;
+    }
+  </style>
+</head>
+<body>
+  <div id="wrap">
+    <canvas id="game" width="800" height="500"></canvas>
+    <div class="hint">Move: WASD / Arrows • Shoot: Space • Open Website: E • Restart: R</div>
+  </div>
+
+  <iframe id="webview" src="https://example.com"></iframe>
+  </div>
+
+  <script>
+    // Supabase config
+    const SUPABASE_URL = 'https://vunjlweffzcnsgepnwgl.supabase.co';
+    const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZ1bmpsd2VmZnpjbnNnZXBud2dsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Njg5ODk5ODgsImV4cCI6MjA4NDU2NTk4OH0.WtBupNQNDJp3BEERn7n2Ir7vplZ6NbUBhiDmt1BoZYI';
+
+    // Save to Supabase using REST API
+    async function sendScoreToSupabase(finalScore) {
+      try {
+        const response = await fetch(`${SUPABASE_URL}/rest/v1/scores`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'apikey': SUPABASE_KEY,
+            'Authorization': `Bearer ${SUPABASE_KEY}`
+          },
+          body: JSON.stringify({
+            player_name: 'Player',
+            score: finalScore,
+            created_at: new Date().toISOString()
+          })
+        });
+        
+        const data = await response.text();
+        if (response.ok) {
+          console.log('✅ Score saved to Supabase:', finalScore);
+        } else {
+          console.log('❌ Error saving score:', response.status, data);
+        }
+      } catch (err) {
+        console.log('❌ Network error:', err.message);
+      }
+    }
+
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+
+    const keys = {};
+    document.addEventListener('keydown', e => {
+      keys[e.key.toLowerCase()] = true;
+      if (e.key.toLowerCase() === 'r' && gameOver) {
+        bullets = [];
+        enemies = [];
+        score = 0;
+        gameOver = false;
+        player.x = 80;
+        player.y = canvas.height / 2;
+      }
+      if (e.key === 'Escape' && websiteOpen) {
+        document.getElementById('webview').style.display = 'none';
+        websiteOpen = false;
+      }
+    });
+    document.addEventListener('keyup', e => keys[e.key.toLowerCase()] = false);
+
+    const player = { x: 80, y: canvas.height / 2, r: 14, speed: 4 };
+    let bullets = [];
+    let enemies = [];
+    let score = 0;
+    let gameOver = false;
+    let websiteOpen = false;
+    let lastSavedScore = 0;
+
+    // Save score to Supabase only
+    async function saveScore() {
+      if (score === lastSavedScore) return;
+      lastSavedScore = score;
+      sendScoreToSupabase(score);
+    }
+
+    function shoot() {
+      bullets.push({ x: player.x + player.r, y: player.y, r: 4, vx: 8 });
+    }
+
+    function spawnEnemy() {
+      const r = 14 + Math.random() * 10;
+      enemies.push({
+        x: canvas.width + r,
+        y: Math.random() * (canvas.height - r * 2) + r,
+        r,
+        vx: 2 + Math.random() * 2
+      });
+    }
+
+    let spawnTimer = 0;
+
+    function update() {
+      if (keys['e'] && !websiteOpen) {
+        document.getElementById('webview').style.display = 'block';
+        websiteOpen = true;
+      }
+      if (gameOver) {
+        saveScore();
+        return;
+      }
+
+      // Player movement
+      if (keys['w'] || keys['arrowup']) player.y -= player.speed;
+      if (keys['s'] || keys['arrowdown']) player.y += player.speed;
+      if (keys['a'] || keys['arrowleft']) player.x -= player.speed;
+      if (keys['d'] || keys['arrowright']) player.x += player.speed;
+
+      player.x = Math.max(player.r, Math.min(canvas.width - player.r, player.x));
+      player.y = Math.max(player.r, Math.min(canvas.height - player.r, player.y));
+
+      // Shooting
+      if (keys[' '] && bullets.length < 5) shoot();
+
+      // Bullets
+      bullets.forEach(b => b.x += b.vx);
+      bullets = bullets.filter(b => b.x < canvas.width + b.r);
+
+      // Enemies
+      spawnTimer++;
+      if (spawnTimer > 40) {
+        spawnEnemy();
+        spawnTimer = 0;
+      }
+      enemies.forEach(e => e.x -= e.vx);
+
+      // Collisions
+      bullets.forEach((b, bi) => {
+        enemies.forEach((e, ei) => {
+          const dx = b.x - e.x;
+          const dy = b.y - e.y;
+          if (Math.hypot(dx, dy) < b.r + e.r) {
+            bullets.splice(bi, 1);
+            enemies.splice(ei, 1);
+            score++;
+          }
+        });
+      });
+
+      // Player hit
+      enemies.forEach(e => {
+        const dx = player.x - e.x;
+        const dy = player.y - e.y;
+        if (Math.hypot(dx, dy) < player.r + e.r) {
+          gameOver = true;
+        }
+      });
+
+      enemies = enemies.filter(e => e.x > -e.r);
+    }
+
+    function draw() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      // 3D Animated Background Text
+      const time = Date.now() / 1000;
+      
+      // Background gradient
+      const bgGradient = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
+      bgGradient.addColorStop(0, '#0f1220');
+      bgGradient.addColorStop(0.5, '#1b1f3b');
+      bgGradient.addColorStop(1, '#0a0e1a');
+      ctx.fillStyle = bgGradient;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      // 3D Rotating Text Animation
+      ctx.save();
+      ctx.globalAlpha = 0.1;
+      ctx.translate(canvas.width / 2, canvas.height / 2);
+      
+      // Rotation effect
+      ctx.rotate(time * 0.3);
+      
+      // 3D Perspective text with skew
+      ctx.font = 'bold 80px Arial';
+      ctx.fillStyle = '#7cf3ff';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      
+      // Draw text with shadow layers for 3D effect
+      for (let i = 10; i >= 0; i--) {
+        ctx.globalAlpha = 0.08 - (i * 0.007);
+        ctx.fillText('⌚ GAME ⌚', i * 2, i * 2);
+      }
+      
+      ctx.globalAlpha = 0.15;
+      ctx.strokeStyle = '#1fa3d6';
+      ctx.lineWidth = 2;
+      ctx.strokeText('⌚ GAME ⌚', 0, 0);
+      
+      ctx.restore();
+
+      // Top shine effect
+      const shineGradient = ctx.createLinearGradient(0, 0, 0, canvas.height);
+      shineGradient.addColorStop(0, 'rgba(127, 243, 255, 0.1)');
+      shineGradient.addColorStop(0.5, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = shineGradient;
+      ctx.fillRect(0, 0, canvas.width, canvas.height / 3);
+
+      // HUD
+      ctx.fillStyle = '#eaeaf0';
+      ctx.font = '16px system-ui';
+      ctx.fillText('Score: ' + score, 12, 20);
+
+      // Player - 3D Blue Ball
+      const playerGradient = ctx.createRadialGradient(player.x - 5, player.y - 5, 0, player.x, player.y, player.r);
+      playerGradient.addColorStop(0, '#5dd9ff');
+      playerGradient.addColorStop(0.5, '#1fa3d6');
+      playerGradient.addColorStop(1, '#0a5a8f');
+      ctx.fillStyle = playerGradient;
+      ctx.beginPath();
+      ctx.arc(player.x, player.y, player.r, 0, Math.PI * 2);
+      ctx.fill();
+      
+      // Player shine effect
+      ctx.fillStyle = 'rgba(255,255,255,0.3)';
+      ctx.beginPath();
+      ctx.arc(player.x - 4, player.y - 4, player.r / 3, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Bullets - 3D Yellow/Gold Balls with colors
+      bullets.forEach((b, i) => {
+        const colors = ['#FFD700', '#FFA500', '#FF8C00', '#FF6347'];
+        const baseColor = colors[i % colors.length];
+        
+        const bulletGradient = ctx.createRadialGradient(b.x - 2, b.y - 2, 0, b.x, b.y, b.r);
+        bulletGradient.addColorStop(0, baseColor);
+        bulletGradient.addColorStop(0.6, '#FF4500');
+        bulletGradient.addColorStop(1, '#8B2500');
+        ctx.fillStyle = bulletGradient;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+        ctx.fill();
+        
+        // Bullet shine
+        ctx.fillStyle = 'rgba(255,255,255,0.4)';
+        ctx.beginPath();
+        ctx.arc(b.x - 1, b.y - 1, b.r / 2, 0, Math.PI * 2);
+        ctx.fill();
+      });
+
+      // Enemies - 3D Red/Colorful Balls with animation
+      enemies.forEach((e, i) => {
+        const enemyColors = [
+          { light: '#ff6b9d', mid: '#ff1744', dark: '#c41c3b' },
+          { light: '#ff8a65', mid: '#ff5722', dark: '#d84315' },
+          { light: '#ff9800', mid: '#ff6f00', dark: '#e65100' },
+          { light: '#9c27b0', mid: '#7b1fa2', dark: '#4a148c' },
+          { light: '#2196f3', mid: '#1976d2', dark: '#0d47a1' }
+        ];
+        const color = enemyColors[i % enemyColors.length];
+        
+        const enemyGradient = ctx.createRadialGradient(e.x - 5, e.y - 5, 0, e.x, e.y, e.r);
+        enemyGradient.addColorStop(0, color.light);
+        enemyGradient.addColorStop(0.5, color.mid);
+        enemyGradient.addColorStop(1, color.dark);
+        ctx.fillStyle = enemyGradient;
+        ctx.beginPath();
+        ctx.arc(e.x, e.y, e.r, 0, Math.PI * 2);
+        ctx.fill();
+        
+        // Enemy shine effect
+        ctx.fillStyle = 'rgba(255,255,255,0.25)';
+        ctx.beginPath();
+        ctx.arc(e.x - 4, e.y - 4, e.r / 3, 0, Math.PI * 2);
+        ctx.fill();
+        
+        // Rotating ring animation
+        ctx.strokeStyle = 'rgba(255,255,255,0.1)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(e.x, e.y, e.r + 2, 0, Math.PI * 2);
+        ctx.stroke();
+      });
+
+      // HUD
+      ctx.fillStyle = '#eaeaf0';
+      ctx.font = '16px system-ui';
+      ctx.fillText('Score: ' + score, 12, 20);
+
+      if (gameOver) {
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '28px system-ui';
+        ctx.fillText('Game Over', canvas.width / 2 - 70, canvas.height / 2);
+        ctx.font = '16px system-ui';
+        ctx.fillText('Final Score: ' + score, canvas.width / 2 - 80, canvas.height / 2 + 28);
+        ctx.fillText('Press R to Restart', canvas.width / 2 - 80, canvas.height / 2 + 50);
+      }
+    }
+
+    function loop() {
+      update();
+      draw();
+      requestAnimationFrame(loop);
+    }
+
+    loop();
+  </script>
+</body>
+</html>
